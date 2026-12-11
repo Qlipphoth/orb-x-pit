@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070910" />
+  <meta name="description" content="弹珠深渊 ORB x PIT — 竖屏单手赛博霓虹弹珠肉鸽游戏：高速弹射、弹珠融合进化、炫彩大数字、动态音效与轻量技能树。" />
+  <title>弹珠深渊 · ORB x PIT</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23070b14'/%3E%3Ccircle cx='32' cy='32' r='18' fill='%2338f3ff'/%3E%3Ccircle cx='26' cy='26' r='6' fill='%23ffffff'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@500;700;900&family=Orbitron:wght@700;900&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <main id="game-frame" aria-label="弹珠深渊游戏画面">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- 顶部战斗 HUD -->
+      <header id="battle-hud" class="hidden">
+        <div class="hud-top-row">
+          <div class="hud-stat-group">
+            <div class="hp-bar-wrap" title="生命值">
+              <div id="hp-bar-fill" class="hp-bar-fill"></div>
+              <span id="hp-bar-text" class="hp-bar-text">100 / 100</span>
+            </div>
+            <div class="xp-bar-wrap" title="经验值">
+              <div id="xp-bar-fill" class="xp-bar-fill"></div>
+              <span id="xp-level-badge" class="xp-level-badge">LV.1</span>
+            </div>
+          </div>
+
+          <div class="hud-center-meta">
+            <div id="wave-label" class="wave-label">WAVE 1 / 12</div>
+            <div id="timer-label" class="timer-label">00:00</div>
+          </div>
+
+          <div class="hud-controls">
+            <button id="btn-aim-toggle" class="hud-icon-btn active" title="切换瞄准模式（智能自瞄 / 扫射瞄准）" aria-label="切换瞄准模式">🎯</button>
+            <button id="btn-pause" class="hud-icon-btn" title="暂停" aria-label="暂停游戏">⏸</button>
+          </div>
+        </div>
+
+        <!-- Boss 血条 -->
+        <div id="boss-bar-container" class="boss-bar-container hidden">
+          <div class="boss-bar-header">
+            <span id="boss-name-label" class="boss-name">深渊巨像</span>
+            <span id="boss-hp-label" class="boss-hp-num">5000 / 5000</span>
+          </div>
+          <div class="boss-bar-track">
+            <div id="boss-bar-fill" class="boss-bar-fill"></div>
+          </div>
+        </div>
+
+        <!-- 底部/侧边紧凑装备栏 & 连击提示 -->
+        <div class="hud-loadout-row">
+          <div id="orb-slots-bar" class="slots-strip" aria-label="弹珠槽位"></div>
+          <div class="hud-right-badges">
+            <div id="combo-badge" class="combo-badge hidden">
+              <span id="combo-count">0</span>
+              <small>BOUNCE</small>
+            </div>
+            <div id="stardust-run-badge" class="stardust-mini">✦ <span id="run-stardust-num">0</span></div>
+          </div>
+        </div>
+      </header>
+
+      <!-- 底部单手操作引导提示（开局几秒淡出） -->
+      <div id="touch-hint" class="touch-hint hidden">
+        <span>👆 单指按住任意位置滑动走位 · 接住回弹弹珠触发充能连射</span>
+      </div>
+
+      <!-- 主界面 / 开始菜单 -->
+      <section id="screen-home" class="overlay-screen">
+        <div class="home-top-bar">
+          <div class="stardust-pill" id="home-stardust-pill">
+            <span class="stardust-icon">✦</span>
+            <span id="home-stardust-count">0</span>
+            <span class="stardust-unit">星尘</span>
+          </div>
+          <div class="home-quick-toggles">
+            <button id="btn-toggle-sfx" class="chip-btn" title="音效开关">🔊 音效</button>
+            <button id="btn-toggle-vib" class="chip-btn" title="振动开关">📳 振动</button>
+          </div>
+        </div>
+
+        <div class="hero-brand">
+          <div class="brand-kicker">ONE-HAND CYBER RICOCHET ROGUELITE</div>
+          <h1 class="brand-title">弹珠深渊</h1>
+          <div class="brand-sub">ORB × PIT</div>
+          <p class="brand-tagline">高速弹射 · 球体融合进化 · 炫彩爆发大数字</p>
+        </div>
+
+        <!-- 英雄选择 -->
+        <div class="hero-selector-section">
+          <div class="section-caption">选择潜渊者</div>
+          <div id="hero-cards" class="hero-cards"></div>
+        </div>
+
+        <!-- 最高纪录简报 -->
+        <div id="home-records" class="home-records">
+          <div class="record-item">
+            <span class="record-label">最高波次</span>
+            <strong id="rec-best-wave">0</strong>
+          </div>
+          <div class="record-item">
+            <span class="record-label">单发峰值伤害</span>
+            <strong id="rec-best-hit">0</strong>
+          </div>
+          <div class="record-item">
+            <span class="record-label">融合图鉴</span>
+            <strong id="rec-codex">0 / 12</strong>
+          </div>
+        </div>
+
+        <!-- 主按钮区 -->
+        <div class="home-actions">
+          <button id="btn-start-run" class="btn-primary-cta">
+            <span>开始潜入</span>
+            <small>单指滑动 · 自动连射</small>
+          </button>
+          <div class="home-secondary-row">
+            <button id="btn-open-skills" class="btn-secondary-cta">
+              <span>⚡ 星穹技能树</span>
+              <span id="skill-upgrade-dot" class="notify-dot hidden"></span>
+            </button>
+            <button id="btn-open-codex" class="btn-secondary-cta">
+              <span>🧪 融合图鉴</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 星穹技能树面板 -->
+      <section id="screen-skills" class="overlay-screen hidden">
+        <div class="modal-header-bar">
+          <button id="btn-close-skills" class="back-btn">← 返回</button>
+          <h2>星穹技能树</h2>
+          <div class="stardust-pill compact">
+            <span class="stardust-icon">✦</span>
+            <span id="skills-stardust-count">0</span>
+          </div>
+        </div>
+        <div class="skill-tree-subbar">
+          <span>轻量永久强化 · 随时免费洗点</span>
+          <button id="btn-respec-skills" class="text-action-btn">↺ 免费重置</button>
+        </div>
+        <div id="skill-tree-viewport" class="skill-tree-viewport">
+          <svg id="skill-tree-lines" class="skill-tree-lines" aria-hidden="true"></svg>
+          <div id="skill-tree-grid" class="skill-tree-grid"></div>
+        </div>
+        <div id="skill-detail-drawer" class="skill-detail-drawer">
+          <div class="skill-detail-info">
+            <div class="skill-detail-title-row">
+              <strong id="sd-name">点击节点查看详情</strong>
+              <span id="sd-level" class="sd-level">0 / 0</span>
+            </div>
+            <p id="sd-desc">选择上方任意技能节点进行强化升级。</p>
+          </div>
+          <button id="btn-buy-skill" class="btn-buy-skill" disabled>升级</button>
+        </div>
+      </section>
+
+      <!-- 融合图鉴面板 -->
+      <section id="screen-codex" class="overlay-screen hidden">
+        <div class="modal-header-bar">
+          <button id="btn-close-codex" class="back-btn">← 返回</button>
+          <h2>弹珠融合图鉴</h2>
+          <span id="codex-progress-pill" class="pill-tag">0 / 12</span>
+        </div>
+        <p class="codex-intro">局内击杀精英掉落【融合核心】，将两颗 Lv.2+ 基础弹珠融合进化并腾出槽位！除以下 12 种传说配方外，任意两颗弹珠也可进行双词条混搭融合。</p>
+        <div id="codex-list" class="codex-list"></div>
+      </section>
+
+      <!-- 升级三选一弹窗 -->
+      <section id="modal-levelup" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card">
+          <div class="modal-badge">LEVEL UP</div>
+          <h2 id="levelup-title" class="modal-title">选择一项强化</h2>
+          <div id="levelup-choices" class="choice-list"></div>
+          <div class="modal-footer-row">
+            <button id="btn-reroll-choices" class="btn-reroll">🎲 刷新词条 (<span id="reroll-left">1</span>)</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 融合熔炉弹窗 -->
+      <section id="modal-fusion" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card fusion-card">
+          <div class="modal-badge fusion-badge">FUSION CORE</div>
+          <h2 class="modal-title">弹珠融合熔炉</h2>
+          <p id="fusion-subtitle" class="modal-subtitle">选择两颗 Lv.2+ 的弹珠合二为一，释放终极形态并腾出一个槽位！</p>
+          <div id="fusion-options" class="fusion-options"></div>
+          <button id="btn-fusion-skip" class="btn-ghost-full hidden">领取星尘与全员升级奖励</button>
+        </div>
+      </section>
+
+      <!-- 暂停弹窗 -->
+      <section id="modal-pause" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card compact-modal">
+          <h2 class="modal-title">已暂停</h2>
+          <div id="pause-loadout-summary" class="pause-loadout"></div>
+          <div class="pause-toggles">
+            <button id="btn-pause-sfx" class="chip-btn">🔊 音效：开</button>
+            <button id="btn-pause-vib" class="chip-btn">📳 振动：开</button>
+            <button id="btn-pause-aim" class="chip-btn">🎯 智能自瞄</button>
+          </div>
+          <div class="modal-stack-actions">
+            <button id="btn-resume" class="btn-primary-cta small">继续战斗</button>
+            <button id="btn-abort-run" class="btn-danger-ghost">结算并撤离</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Boss 击败：通关 / 无尽模式选择 -->
+      <section id="modal-victory" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card victory-card">
+          <div class="modal-badge victory-badge">BOSS CLEARED</div>
+          <h2 class="modal-title">深渊巨像已击破！</h2>
+          <p class="modal-subtitle">你的 Build 已完全成型！选择立即荣耀结算，或携当前神装踏入无尽深渊挑战极限伤害！</p>
+          <div id="victory-stats" class="summary-grid"></div>
+          <div class="modal-stack-actions">
+            <button id="btn-enter-endless" class="btn-primary-cta small">
+              <span>♾️ 继续挑战无尽深渊</span>
+              <small>敌人倍率飙升 · 星尘收益 +50%</small>
+            </button>
+            <button id="btn-victory-cashout" class="btn-secondary-cta full">✦ 荣耀结算返回基地</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 结算界面 -->
+      <section id="modal-gameover" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+        <div class="modal-card gameover-card">
+          <div id="gameover-badge" class="modal-badge">RUN COMPLETE</div>
+          <h2 id="gameover-title" class="modal-title">潜渊结束</h2>
+          <div class="reward-banner">
+            <span>本局获得星尘</span>
+            <strong id="go-stardust-earned">+0 ✦</strong>
+          </div>
+          <div id="gameover-stats" class="summary-grid"></div>
+          <div id="gameover-build" class="gameover-build"></div>
+          <div class="modal-stack-actions">
+            <button id="btn-retry-run" class="btn-primary-cta small">再来一局</button>
+            <button id="btn-go-skills" class="btn-secondary-cta full">⚡ 前往技能树强化</button>
+            <button id="btn-go-home" class="btn-ghost-full">返回主菜单</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
