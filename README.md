@@ -25,3 +25,8 @@
 python3 -m http.server 8080
 # 浏览器打开 http://localhost:8080
 ```
+
+## 开发设定与进度交接
+
+完整的游戏设定清单、架构说明、存档结构与当前迭代进度请参阅 [HANDOFF.md](./HANDOFF.md)。
+
