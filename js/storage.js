@@ -7,6 +7,7 @@ const DEFAULT_SAVE = {
   skills: {},
   unlockedHeroes: ['ranger', 'hacker'],
   selectedHero: 'ranger',
+  selectedDifficulty: 'normal',
   discoveredFusions: [],
   bestWave: 0,
   bestSingleHit: 0,
@@ -115,6 +116,12 @@ export class SaveStore {
   selectHero(heroId) {
     if (!this.data.unlockedHeroes.includes(heroId)) return false;
     this.data.selectedHero = heroId;
+    this.save();
+    return true;
+  }
+
+  selectDifficulty(diffId) {
+    this.data.selectedDifficulty = diffId;
     this.save();
     return true;
   }

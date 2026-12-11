@@ -53,6 +53,7 @@ export class GameRenderer {
     }
 
     this.drawBackdrop(ctx, engine, nowMs);
+    this.drawWallFlashes(ctx, engine);
     this.drawDangerLine(ctx, engine, nowMs);
     this.drawLaserBeams(ctx, engine);
     this.drawShockwaves(ctx, engine);
@@ -88,13 +89,14 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // 两侧霓虹深渊边界导轨（强化弹射边界感）
+    // 两侧霓虹深渊边界导轨（高连弹时导轨能量发光增强！）
+    const comboBoost = Math.min(0.5, (engine.displayBounceCombo || 0) * 0.008);
     const railGrad = ctx.createLinearGradient(0, WORLD.TOP_SAFE, 0, WORLD.H);
-    railGrad.addColorStop(0, 'rgba(56, 243, 255, 0.35)');
-    railGrad.addColorStop(0.6, 'rgba(56, 243, 255, 0.14)');
-    railGrad.addColorStop(1, 'rgba(255, 53, 104, 0.25)');
+    railGrad.addColorStop(0, `rgba(56, 243, 255, ${0.38 + comboBoost})`);
+    railGrad.addColorStop(0.6, `rgba(56, 243, 255, ${0.16 + comboBoost * 0.5})`);
+    railGrad.addColorStop(1, `rgba(255, 53, 104, ${0.28 + comboBoost * 0.4})`);
     ctx.strokeStyle = railGrad;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = comboBoost > 0.15 ? 2.6 : 2;
 
     ctx.beginPath();
     ctx.moveTo(WORLD.WALL_PAD, WORLD.TOP_SAFE - 12);
@@ -112,6 +114,34 @@ export class GameRenderer {
     zoneGrad.addColorStop(1, 'rgba(56, 243, 255, 0.06)');
     ctx.fillStyle = zoneGrad;
     ctx.fillRect(WORLD.WALL_PAD, WORLD.PLAYER_MIN_Y, WORLD.W - WORLD.WALL_PAD * 2, WORLD.H - WORLD.PLAYER_MIN_Y);
+  }
+
+  drawWallFlashes(ctx, engine) {
+    if (!engine.wallFlashes || engine.wallFlashes.length === 0) return;
+    for (const wf of engine.wallFlashes) {
+      const alpha = Math.max(0, wf.life / wf.maxLife);
+      const halfLen = 28 + (1 - alpha) * 18;
+      ctx.save();
+      ctx.strokeStyle = wf.color;
+      ctx.shadowColor = wf.color;
+      ctx.shadowBlur = 14;
+      ctx.globalAlpha = alpha * 0.95;
+      ctx.lineWidth = 4.5 * alpha + 1.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (wf.side === 'left') {
+        ctx.moveTo(WORLD.WALL_PAD, wf.pos - halfLen);
+        ctx.lineTo(WORLD.WALL_PAD, wf.pos + halfLen);
+      } else if (wf.side === 'right') {
+        ctx.moveTo(WORLD.W - WORLD.WALL_PAD, wf.pos - halfLen);
+        ctx.lineTo(WORLD.W - WORLD.WALL_PAD, wf.pos + halfLen);
+      } else {
+        ctx.moveTo(wf.pos - halfLen, WORLD.TOP_SAFE - 12);
+        ctx.lineTo(wf.pos + halfLen, WORLD.TOP_SAFE - 12);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   drawDangerLine(ctx, engine, nowMs) {
@@ -276,17 +306,25 @@ export class GameRenderer {
         ? '#b8f3ff'
         : e.color;
 
-      ctx.shadowColor = strokeCol;
-      ctx.shadowBlur = e.isBoss ? 22 : e.isElite ? 16 : 9;
+      ctx.shadowColor = e.isBoss && e.enraged ? '#ffd84d' : strokeCol;
+      ctx.shadowBlur = e.isBoss ? (e.enraged ? 28 : 22) : e.isElite ? 16 : e.isTitan ? 13 : 9;
 
       // 圆角霓虹装甲砖块
       this.roundRect(ctx, x, y, e.w, e.h, r);
       ctx.fillStyle = fillBase;
       ctx.fill();
-      ctx.lineWidth = e.isBoss ? 3 : e.isElite ? 2.4 : 1.8;
-      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = e.isBoss ? 3.2 : e.isElite || e.isTitan ? 2.5 : 1.8;
+      ctx.strokeStyle = e.isBoss && e.enraged && e.hitFlash <= 0 ? '#ffd84d' : strokeCol;
       ctx.stroke();
       ctx.shadowBlur = 0;
+
+      // 重装堡垒专属双层装甲内框
+      if (e.isTitan && e.hitFlash <= 0) {
+        this.roundRect(ctx, x + 5, y + 5, e.w - 10, e.h - 10, 5);
+        ctx.strokeStyle = 'rgba(147, 197, 253, 0.55)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
 
       // 内部霓虹核心纹饰
       if (e.hitFlash <= 0) {
@@ -297,22 +335,22 @@ export class GameRenderer {
         ctx.globalAlpha = 1;
       }
 
-      // Boss 表情/能量眼
+      // Boss 表情/能量眼（二阶段红金狂暴脉冲）
       if (e.isBoss) {
-        const eyePulse = 7 + Math.sin(nowMs * 0.01) * 2;
-        ctx.fillStyle = '#ffd84d';
+        const eyePulse = (e.enraged ? 8.5 : 7) + Math.sin(nowMs * (e.enraged ? 0.018 : 0.01)) * 2;
+        ctx.fillStyle = e.enraged ? '#ff3568' : '#ffd84d';
         ctx.beginPath();
         ctx.arc(e.x - 34, e.y - 6, eyePulse, 0, Math.PI * 2);
         ctx.arc(e.x + 34, e.y - 6, eyePulse, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = e.enraged ? '#ffd84d' : '#ffffff';
         ctx.beginPath();
-        ctx.arc(e.x, e.y + 12, 10, 0, Math.PI * 2);
+        ctx.arc(e.x, e.y + 12, e.enraged ? 12 : 10, 0, Math.PI * 2);
         ctx.fill();
       } else {
         // 敌人血量数字（类《球比伦》直观清晰！）
         ctx.fillStyle = e.hitFlash > 0 ? '#091021' : '#ffffff';
-        ctx.font = `700 ${e.isElite ? 13 : 11}px Orbitron, sans-serif`;
+        ctx.font = `700 ${e.isElite ? 13 : e.isTitan ? 11.5 : 10.5}px Orbitron, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const hpLabel = e.hp >= 1000 ? `${(e.hp / 1000).toFixed(1)}k` : `${Math.ceil(e.hp)}`;

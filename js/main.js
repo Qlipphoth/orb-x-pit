@@ -33,10 +33,10 @@ ui = new GameUI({
   sound,
   haptics,
   actions: {
-    startRun: (heroId) => {
+    startRun: (heroId, difficultyId) => {
       ui.hideAllModals();
       ui.showScreen('battle');
-      engine.startRun(heroId);
+      engine.startRun(heroId, difficultyId || store.data.selectedDifficulty);
     },
     pickUpgrade: (choice) => engine.applyUpgradeChoice(choice),
     rerollChoices: () => engine.rerollChoices(),

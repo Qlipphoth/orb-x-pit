@@ -1,6 +1,8 @@
 import {
   WORLD,
   HEROES,
+  DIFFICULTIES,
+  DIFFICULTY_MAP,
   BASE_ORBS,
   BASE_ORB_IDS,
   FUSION_MAP,
@@ -9,9 +11,10 @@ import {
   getFusionKey,
 } from './config.js';
 
-const MAX_ACTIVE_BALLS = 72;
-const MAX_PARTICLES = 280;
-const MAX_FLOAT_TEXTS = 110;
+const MAX_ACTIVE_BALLS = 96;
+const MAX_ENEMIES = 38;
+const MAX_PARTICLES = 300;
+const MAX_FLOAT_TEXTS = 115;
 
 let nextUid = 1;
 
@@ -42,6 +45,7 @@ export class GameEngine {
 
   resetWorldState() {
     this.hero = HEROES[0];
+    this.difficulty = DIFFICULTIES[0];
     this.skillMods = this.store.getSkillModifiers();
 
     this.player = {
@@ -70,10 +74,13 @@ export class GameEngine {
     this.shockwaves = [];
     this.lightningArcs = [];
     this.laserBeams = [];
+    this.wallFlashes = [];
     this.floatingTexts = [];
 
     this.wave = 1;
     this.waveTimer = 0;
+    this.reinforceTimer = 0;
+    this.bossSummonTimer = 0;
     this.waveSpawnedCount = 0;
     this.endlessMode = false;
     this.bossSpawned = false;
@@ -81,7 +88,7 @@ export class GameEngine {
 
     this.level = 1;
     this.xp = 0;
-    this.xpNext = 45;
+    this.xpNext = 55;
     this.rerollsLeft = 1;
 
     this.runStardust = 0;
@@ -105,9 +112,11 @@ export class GameEngine {
     this.aimOffsetX = 0;
   }
 
-  startRun(heroId) {
+  startRun(heroId, difficultyId) {
     this.resetWorldState();
     this.hero = HEROES.find(h => h.id === heroId) || HEROES[0];
+    const diffKey = difficultyId || this.store.data.selectedDifficulty || 'normal';
+    this.difficulty = DIFFICULTY_MAP[diffKey] || DIFFICULTIES[0];
     this.skillMods = this.store.getSkillModifiers();
 
     const maxHp = 100 + this.skillMods.maxHpBonus + (this.hero.mods.maxHpBonus || 0);
@@ -118,9 +127,10 @@ export class GameEngine {
     // 装备初始弹珠
     this.addBaseOrb(this.hero.startOrb);
 
-    // 立即刷出第一波怪物
+    // 立即刷出第一波高密度阵型
     this.spawnWave(1);
-    this.showBanner('WAVE 1 · 潜入深渊', '#38f3ff');
+    const diffTag = this.difficulty.id === 'normal' ? '' : ` · ${this.difficulty.name}模式`;
+    this.showBanner(`WAVE 1 · 潜入深渊${diffTag}`, this.difficulty.color);
     this.state = 'playing';
     this.time = 0;
     this.emitHud();
@@ -326,7 +336,7 @@ export class GameEngine {
       overcharged,
       bounces: 0,
       maxBounces,
-      life: 7.5,
+      life: 11.5,
       returning: false,
       trail: [],
       spin: 0,
@@ -354,8 +364,8 @@ export class GameEngine {
           isSub: true,
           overcharged,
           bounces: 0,
-          maxBounces: Math.max(4, Math.floor(maxBounces * 0.65)),
-          life: 4.5,
+          maxBounces: Math.max(6, Math.floor(maxBounces * 0.72)),
+          life: 6.2,
           returning: false,
           trail: [],
           spin: 0,
@@ -390,14 +400,14 @@ export class GameEngine {
 
       // 记录发光拖尾
       b.trail.push({ x: b.x, y: b.y });
-      if (b.trail.length > (b.isSub ? 6 : 10)) b.trail.shift();
+      if (b.trail.length > (b.isSub ? 6 : 11)) b.trail.shift();
 
       // 返航模式：柔和朝玩家滑落，让玩家能接住加速！
       if (b.returning) {
         const dx = this.player.x - b.x;
         const dy = this.player.y - b.y;
         const d = Math.hypot(dx, dy) || 1;
-        const retSpd = 520;
+        const retSpd = 540;
         b.vx += ((dx / d) * retSpd - b.vx) * Math.min(1, dt * 8);
         b.vy += ((dy / d) * retSpd - b.vy) * Math.min(1, dt * 8);
         b.x += b.vx * dt;
@@ -425,22 +435,22 @@ export class GameEngine {
         b.x += b.vx * subDt;
         b.y += b.vy * subDt;
 
-        // 左右墙壁反弹
+        // 左右墙壁反弹（强化乒乓回弹反馈与墙面光闪）
         if (b.x - b.radius < WORLD.WALL_PAD) {
           b.x = WORLD.WALL_PAD + b.radius;
           b.vx = Math.abs(b.vx);
-          this.onWallBounce(b);
+          this.onWallBounce(b, 'left', b.y);
         } else if (b.x + b.radius > WORLD.W - WORLD.WALL_PAD) {
           b.x = WORLD.W - WORLD.WALL_PAD - b.radius;
           b.vx = -Math.abs(b.vx);
-          this.onWallBounce(b);
+          this.onWallBounce(b, 'right', b.y);
         }
 
         // 顶部天花板反弹
         if (b.y - b.radius < WORLD.TOP_SAFE - 12) {
           b.y = WORLD.TOP_SAFE - 12 + b.radius;
           b.vy = Math.abs(b.vy);
-          this.onWallBounce(b);
+          this.onWallBounce(b, 'top', b.x);
         }
 
         // 底部回收 / 接球判定
@@ -489,7 +499,7 @@ export class GameEngine {
               b.vy = (b.vy / n) * speed;
             }
 
-            b.hitCooldowns.set(e.uid, 0.055);
+            b.hitCooldowns.set(e.uid, 0.05);
             this.onBallHitEnemy(b, e);
 
             if (b.bounces >= b.maxBounces) {
@@ -508,9 +518,19 @@ export class GameEngine {
     }
   }
 
-  onWallBounce(b) {
-    this.sound.playWallBounce();
-    this.spawnParticles(b.x, b.y, b.slot.color, 3, 90);
+  onWallBounce(b, side = 'left', pos = 200) {
+    this.sound.playWallBounce(b.bounces);
+    const sparkCount = b.bounces >= 6 ? 6 : 4;
+    this.spawnParticles(b.x, b.y, b.slot.color, sparkCount, 125);
+    if (this.wallFlashes.length < 28) {
+      this.wallFlashes.push({
+        side,
+        pos,
+        color: b.slot.isFused ? '#ffd84d' : b.slot.color,
+        life: 0.22,
+        maxLife: 0.22,
+      });
+    }
     // 防止在墙间无限水平来回
     const spd = Math.hypot(b.vx, b.vy);
     if (Math.abs(b.vy) < spd * 0.14) {
@@ -958,10 +978,20 @@ export class GameEngine {
       }
 
       if (e.isBoss) {
+        // Boss 50% 血量进入二阶段狂暴核心
+        if (!e.enraged && e.hp <= e.maxHp * 0.5) {
+          e.enraged = true;
+          e.shootInterval = Math.max(0.95, e.shootInterval * 0.72);
+          this.shake = 12;
+          this.sound.playBossWarning();
+          this.spawnShockwave(e.x, e.y, 165, '#ff2e63', 5);
+          this.showBanner('🔥 BOSS 二阶段 · 核心过载狂暴!', '#ff2e63');
+          this.spawnReinforcementRow(this.wave, 5);
+        }
         // Boss 停留在上方巡航并缓慢施压
-        const targetY = Math.min(230, 175 + this.wave * 2);
+        const targetY = Math.min(225, 175 + this.wave * 2);
         if (e.y < targetY) e.y += e.speed * 2.2 * dt * spdMult;
-        e.bossPhase += dt * spdMult;
+        e.bossPhase += dt * spdMult * (e.enraged ? 1.32 : 1);
         e.x = WORLD.W / 2 + Math.sin(e.bossPhase * 0.85) * (WORLD.W * 0.28);
       } else {
         e.y += e.speed * dt * spdMult;
@@ -992,30 +1022,34 @@ export class GameEngine {
 
   fireEnemyPattern(e) {
     const baseAngle = Math.atan2(this.player.y - e.y, this.player.x - e.x);
+    const dmgScale = this.difficulty.dmgMult;
     if (e.isBoss) {
-      // Boss 发射 5 颗扇形弹幕，间隙宽敞好走位躲避
-      for (let k = -2; k <= 2; k++) {
-        const ang = baseAngle + k * 0.22;
+      // Boss 一阶段 5 弹扇形，二阶段 7 弹宽幅弹幕 + 更高弹速
+      const halfSpan = e.enraged ? 3 : 2;
+      const step = e.enraged ? 0.19 : 0.22;
+      const spd = e.enraged ? 215 : 190;
+      for (let k = -halfSpan; k <= halfSpan; k++) {
+        const ang = baseAngle + k * step;
         this.enemyBullets.push({
           x: e.x,
           y: e.y + e.h * 0.35,
-          vx: Math.cos(ang) * 185,
-          vy: Math.sin(ang) * 185,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
           radius: 7,
-          dmg: 14,
-          color: '#ff3568',
+          dmg: Math.round(14 * dmgScale),
+          color: e.enraged ? '#ffd84d' : '#ff3568',
         });
       }
     } else if (e.isElite) {
-      for (const off of [-0.18, 0, 0.18]) {
+      for (const off of [-0.2, 0, 0.2]) {
         const ang = baseAngle + off;
         this.enemyBullets.push({
           x: e.x,
           y: e.y + e.h * 0.4,
-          vx: Math.cos(ang) * 170,
-          vy: Math.sin(ang) * 170,
+          vx: Math.cos(ang) * 180,
+          vy: Math.sin(ang) * 180,
           radius: 6,
-          dmg: 11,
+          dmg: Math.round(11 * dmgScale),
           color: '#ffd84d',
         });
       }
@@ -1023,10 +1057,10 @@ export class GameEngine {
       this.enemyBullets.push({
         x: e.x,
         y: e.y + e.h * 0.4,
-        vx: Math.cos(baseAngle) * 165,
-        vy: Math.sin(baseAngle) * 165,
+        vx: Math.cos(baseAngle) * 172,
+        vy: Math.sin(baseAngle) * 172,
         radius: 5.5,
-        dmg: 9,
+        dmg: Math.round(9 * dmgScale),
         color: '#d978ff',
       });
     }
@@ -1101,7 +1135,16 @@ export class GameEngine {
         this.sound.playGem();
         this.gainXp(g.xp);
         if (g.stardust > 0) {
-          this.runStardust += Math.max(1, Math.round(g.stardust * this.skillMods.stardustMult * (this.endlessMode ? 1.5 : 1)));
+          const dustGain = Math.max(
+            1,
+            Math.round(
+              g.stardust *
+                this.skillMods.stardustMult *
+                this.difficulty.stardustMult *
+                (this.endlessMode ? 1.5 : 1)
+            )
+          );
+          this.runStardust += dustGain;
         }
         if (this.getPassiveLv('mega_magnet') > 0 && Math.random() < 0.16) {
           this.healPlayer(1);
@@ -1137,28 +1180,72 @@ export class GameEngine {
     if (this.xp >= this.xpNext) {
       this.xp -= this.xpNext;
       this.level += 1;
-      this.xpNext = Math.round(45 + this.level * 24 + Math.pow(this.level, 1.32) * 8);
+      // 适配 4 分钟高密度刷怪的升级曲线：前 60 秒快速成型，中后期稳定成长
+      this.xpNext = Math.round(55 + this.level * 36 + Math.pow(this.level, 1.48) * 14);
       this.openLevelUpModal();
     }
   }
 
-  // ==================== 波次与刷怪编排 ====================
+  // ==================== 4 分钟时间驱动波次 + 持续压阵补怪 ====================
   updateWaveProgression(dt) {
     this.waveTimer += dt;
 
-    // Boss 存活时不自动推进波次
-    if (this.bossRef && !this.bossRef.dead) return;
+    // Boss 战期间：周期性召唤厚实砖块护卫墙，让弹珠在 Boss、砖墙与墙壁之间疯狂弹射！
+    if (this.bossRef && !this.bossRef.dead) {
+      this.bossSummonTimer += dt;
+      const summonGap = (this.bossRef.enraged ? 4.2 : 5.6) / this.difficulty.spawnRateMult;
+      if (this.bossSummonTimer >= summonGap && this.enemies.length < 22) {
+        this.bossSummonTimer = 0;
+        this.spawnReinforcementRow(this.wave, this.bossRef.enraged ? 6 : 5);
+      }
+      return;
+    }
 
-    const waveDuration = this.wave <= 3 ? 15 : 18;
-    const allCleared = this.enemies.length === 0 && this.waveTimer > 2.2;
+    // 持续补怪核心：即使 Build 成型秒清一波，0.55 秒内立即补入新砖墙，绝不空场！
+    this.reinforceTimer += dt;
+    const baseInterval = Math.max(2.0, 4.7 - this.wave * 0.22) / this.difficulty.spawnRateMult;
+    const minAlive = Math.min(
+      22,
+      Math.round((6 + this.wave * 1.35) * Math.min(1.4, this.difficulty.spawnRateMult))
+    );
 
-    if (this.waveTimer >= waveDuration || allCleared) {
+    const needEmergencyRefill = this.enemies.length < minAlive && this.reinforceTimer >= 0.55;
+    const periodicRefill = this.reinforceTimer >= baseInterval && this.enemies.length < MAX_ENEMIES;
+
+    if (needEmergencyRefill || periodicRefill) {
+      this.reinforceTimer = 0;
+      const rowCols = this.wave <= 2 ? 6 : 7;
+      this.spawnReinforcementRow(this.wave, rowCols);
+    }
+
+    // 固定 20 秒一波（前 11 波 = 220 秒 = 3 分 40 秒，第 12 波 Boss 战约 25~40 秒 => 稳定 ~4 分钟一局！）
+    const waveDuration = 20;
+    if (this.waveTimer >= waveDuration) {
       if (!this.endlessMode && this.wave >= WORLD.TOTAL_STAGE_WAVES) {
         return;
       }
       this.wave += 1;
       this.waveTimer = 0;
+      this.reinforceTimer = 0;
       this.spawnWave(this.wave);
+    }
+  }
+
+  spawnReinforcementRow(w, cols = 7) {
+    if (this.enemies.length >= MAX_ENEMIES) return;
+    const marginX = 36;
+    const stepX = (WORLD.W - marginX * 2) / (cols - 1);
+    // 刻意留出 1 个狭窄缺口当弹珠钻入后排的“弹球通道”！
+    const gapCol = Math.floor(Math.random() * cols);
+
+    for (let c = 0; c < cols; c++) {
+      if (this.enemies.length >= MAX_ENEMIES) break;
+      if (c === gapCol && cols >= 6) continue;
+      if (Math.random() < 0.08) continue;
+      const x = marginX + c * stepX + (Math.random() - 0.5) * 6;
+      const y = WORLD.TOP_SAFE + 18 + (Math.random() - 0.5) * 8;
+      const type = this.pickEnemyTypeForWave(w, 0);
+      this.spawnEnemy(type, x, y, w);
     }
   }
 
@@ -1171,37 +1258,43 @@ export class GameEngine {
     if (isBossWave) {
       this.sound.playBossWarning();
       this.showBanner(`⚠️ BOSS · 深渊巨像降临!`, '#ff3568');
-      this.bossRef = this.spawnEnemy('boss', WORLD.W / 2, WORLD.TOP_SAFE + 24, w);
-      // 附带两只护卫
-      this.spawnEnemy('armored', 85, WORLD.TOP_SAFE + 54, w);
-      this.spawnEnemy('armored', WORLD.W - 85, WORLD.TOP_SAFE + 54, w);
+      this.bossSummonTimer = 0;
+      this.bossRef = this.spawnEnemy('boss', WORLD.W / 2, WORLD.TOP_SAFE + 32, w);
+      // 召唤护卫砖墙形成极佳弹射夹层
+      this.spawnEnemy('titan', 68, WORLD.TOP_SAFE + 74, w);
+      this.spawnEnemy('titan', WORLD.W - 68, WORLD.TOP_SAFE + 74, w);
+      this.spawnEnemy('armored', 148, WORLD.TOP_SAFE + 114, w);
+      this.spawnEnemy('armored', WORLD.W - 148, WORLD.TOP_SAFE + 114, w);
       return;
     }
 
-    const isEliteWave = w === 4 || w === 8 || w === 10 || (this.endlessMode && w % 2 === 0);
+    // 第 4 / 7 / 10 波刷精英（约 1:00 / 2:00 / 3:00 各拿 1 颗融合核心，中后期尽情爽打！）
+    const isEliteWave = w === 4 || w === 7 || w === 10 || (this.endlessMode && w % 2 === 0);
     if (isEliteWave) {
-      this.showBanner(`WAVE ${w} · 精英来袭（必掉融合核心）`, '#ffd84d');
-      this.spawnEnemy('elite', WORLD.W / 2, WORLD.TOP_SAFE + 32, w);
-      if (w >= 8) {
-        this.spawnEnemy('shooter', 85, WORLD.TOP_SAFE + 42, w);
-        this.spawnEnemy('shooter', WORLD.W - 85, WORLD.TOP_SAFE + 42, w);
+      this.showBanner(`WAVE ${w} · 精英压阵（必掉融合核心）`, '#ffd84d');
+      this.spawnEnemy('elite', WORLD.W / 2, WORLD.TOP_SAFE + 36, w);
+      if (w >= 7) {
+        this.spawnEnemy('titan', 76, WORLD.TOP_SAFE + 42, w);
+        this.spawnEnemy('titan', WORLD.W - 76, WORLD.TOP_SAFE + 42, w);
       }
     } else {
       this.showBanner(`WAVE ${w}${this.endlessMode ? ' · 无尽深渊' : ` / ${WORLD.TOTAL_STAGE_WAVES}`}`, '#38f3ff');
     }
 
-    // 生成整齐又充满弹射空隙的砖块敌群阵型
-    const cols = w <= 2 ? 5 : 6;
-    const rows = w <= 2 ? 2 : w <= 6 ? 3 : 4;
-    const marginX = 46;
+    // 7 列高密度砖块阵型，只留狭窄弹珠通道让球钻到顶墙狂弹
+    const cols = w <= 2 ? 6 : 7;
+    const rows = w <= 2 ? 3 : w <= 6 ? 3 : 4;
+    const marginX = 36;
     const stepX = (WORLD.W - marginX * 2) / (cols - 1);
 
     for (let r = 0; r < rows; r++) {
+      const gapCol = (r * 2 + Math.floor(Math.random() * 2)) % cols;
       for (let c = 0; c < cols; c++) {
-        // 留出一点天然通道，让弹珠能钻进敌群后排疯狂反弹！
-        if (Math.random() < 0.22) continue;
-        const x = marginX + c * stepX + (Math.random() - 0.5) * 10;
-        const y = WORLD.TOP_SAFE + 26 + r * 48 + (isEliteWave ? 54 : 0);
+        if (this.enemies.length >= MAX_ENEMIES) break;
+        if (c === gapCol) continue;
+        if (Math.random() < 0.08) continue;
+        const x = marginX + c * stepX + (Math.random() - 0.5) * 6;
+        const y = WORLD.TOP_SAFE + 22 + r * 44 + (isEliteWave ? 52 : 0);
         const type = this.pickEnemyTypeForWave(w, r);
         this.spawnEnemy(type, x, y, w);
       }
@@ -1210,23 +1303,37 @@ export class GameEngine {
 
   pickEnemyTypeForWave(w, row) {
     const roll = Math.random();
-    if (w === 1) return 'grunt';
-    if (w === 2) return roll < 0.25 ? 'splitter' : 'grunt';
-    if (w === 3) return roll < 0.28 ? 'armored' : roll < 0.5 ? 'splitter' : 'grunt';
+    if (w === 1) return roll < 0.16 ? 'armored' : 'grunt';
+    if (w === 2) return roll < 0.24 ? 'splitter' : roll < 0.42 ? 'armored' : 'grunt';
+    if (w === 3) return roll < 0.3 ? 'armored' : roll < 0.55 ? 'splitter' : 'grunt';
+    if (w >= 6 && roll < 0.18 + Math.min(0.14, (w - 6) * 0.025)) return 'titan';
     if (row === 0 && roll < 0.34) return 'shooter';
-    if (roll < 0.26) return 'armored';
-    if (roll < 0.48) return 'splitter';
-    if (roll < 0.65 && w >= 5) return 'shooter';
+    if (roll < 0.34) return 'armored';
+    if (roll < 0.58) return 'splitter';
+    if (roll < 0.74 && w >= 4) return 'shooter';
     return 'grunt';
   }
 
   spawnEnemy(typeKey, x, y, wave) {
     const def = ENEMY_TYPES[typeKey];
-    const waveScale = this.endlessMode
-      ? Math.pow(1.24, wave - 1)
-      : 1 + (wave - 1) * 0.36 + Math.pow(wave - 1, 1.45) * 0.08;
+    const diff = this.difficulty;
+    let maxHp;
 
-    const maxHp = Math.round(def.baseHp * waveScale);
+    if (def.isBoss) {
+      // Boss 独立高血量曲线：确保 3:40 登场后带来约 25~45 秒高潮决战（高危/炼狱成倍提升！）
+      const bossMult = this.endlessMode
+        ? 7.5 * Math.pow(1.32, wave - WORLD.TOTAL_STAGE_WAVES)
+        : 7.0;
+      maxHp = Math.round(def.baseHp * bossMult * diff.hpMult);
+    } else {
+      const waveScale = this.endlessMode
+        ? (1 + (WORLD.TOTAL_STAGE_WAVES - 1) * 0.52) *
+          Math.pow(1.22, WORLD.TOTAL_STAGE_WAVES - 3) *
+          Math.pow(1.28, wave - WORLD.TOTAL_STAGE_WAVES)
+        : (1 + (wave - 1) * 0.52) * Math.pow(1.22, Math.max(0, wave - 3));
+      maxHp = Math.round(def.baseHp * waveScale * diff.hpMult);
+    }
+
     const enemy = {
       uid: nextUid++,
       type: typeKey,
@@ -1237,18 +1344,20 @@ export class GameEngine {
       h: def.h,
       hp: maxHp,
       maxHp,
-      speed: def.speed * (1 + Math.min(0.65, wave * 0.025)),
+      speed: def.speed * (1 + Math.min(0.55, wave * 0.02)) * diff.speedMult,
       color: def.color,
       accent: def.accent,
       xp: def.xp,
       stardust: def.stardust,
-      contactDmg: def.contactDmg,
+      contactDmg: Math.round(def.contactDmg * diff.dmgMult),
       shoots: !!def.shoots,
-      shootInterval: def.shootInterval || 3,
-      shootTimer: 1.2 + Math.random() * 1.4,
+      shootInterval: (def.shootInterval || 3) / Math.sqrt(diff.speedMult),
+      shootTimer: 1.1 + Math.random() * 1.4,
       splits: !!def.splits,
+      isTitan: !!def.isTitan,
       isElite: !!def.isElite,
       isBoss: !!def.isBoss,
+      enraged: false,
       bossPhase: 0,
       hitFlash: 0,
       burnStacks: 0,
@@ -1489,7 +1598,7 @@ export class GameEngine {
       baseDamage: Math.round(avgBase * recipe.damageMult * 1.35),
       speed: recipe.speed,
       radius: recipe.radius,
-      maxBounces: recipe.maxBounces,
+      maxBounces: recipe.maxBounces + 4,
       cooldown: recipe.cooldown,
       timer: 0.08,
     };
@@ -1530,6 +1639,7 @@ export class GameEngine {
     this.endlessMode = true;
     this.wave += 1;
     this.waveTimer = 0;
+    this.reinforceTimer = 0;
     this.healPlayer(Math.round(this.player.maxHp * 0.5));
     this.spawnWave(this.wave);
     this.state = 'playing';
@@ -1549,11 +1659,15 @@ export class GameEngine {
   }
 
   getRunSummary(victory) {
-    const waveBonus = Math.round(this.wave * 6 * this.skillMods.stardustMult);
-    const totalDust = this.runStardust + waveBonus + (victory ? 40 : 0);
+    const waveBonus = Math.round(
+      this.wave * 6 * this.skillMods.stardustMult * this.difficulty.stardustMult
+    );
+    const victoryBonus = victory ? Math.round(45 * this.difficulty.stardustMult) : 0;
+    const totalDust = this.runStardust + waveBonus + victoryBonus;
     return {
       victory,
       endless: this.endlessMode,
+      difficultyName: this.difficulty.name,
       wave: this.wave,
       time: this.time,
       totalKills: this.totalKills,
@@ -1649,6 +1763,11 @@ export class GameEngine {
       if (this.laserBeams[i].life <= 0) this.laserBeams.splice(i, 1);
     }
 
+    for (let i = this.wallFlashes.length - 1; i >= 0; i--) {
+      this.wallFlashes[i].life -= dt;
+      if (this.wallFlashes[i].life <= 0) this.wallFlashes.splice(i, 1);
+    }
+
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
       ft.life -= dt;
@@ -1671,6 +1790,7 @@ export class GameEngine {
       level: this.level,
       wave: this.wave,
       endlessMode: this.endlessMode,
+      difficulty: this.difficulty,
       time: this.time,
       orbs: this.orbs,
       maxSlots: this.getMaxOrbSlots(),

@@ -12,6 +12,8 @@ const PENTATONIC_HZ = [
   1567.98, // G6
   1760.00, // A6
   2093.00, // C7
+  2349.32, // D7
+  2637.02, // E7
 ];
 
 export class SoundEngine {
@@ -70,19 +72,20 @@ export class SoundEngine {
     return true;
   }
 
-  playWallBounce() {
-    if (!this._ready() || !this._canPlay('wall', 45)) return;
+  playWallBounce(bounceIndex = 0) {
+    if (!this._ready() || !this._canPlay('wall', 36)) return;
     const t = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(320 + Math.random() * 60, t);
-    osc.frequency.exponentialRampToValueAtTime(180, t + 0.05);
-    g.gain.setValueAtTime(0.07, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+    const baseHz = 360 + Math.min(12, bounceIndex) * 42 + Math.random() * 35;
+    osc.frequency.setValueAtTime(baseHz, t);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.62, t + 0.055);
+    g.gain.setValueAtTime(0.085, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
     osc.connect(g).connect(this.master);
     osc.start(t);
-    osc.stop(t + 0.06);
+    osc.stop(t + 0.065);
   }
 
   playHit(bounceIndex = 0, tier = 'normal') {

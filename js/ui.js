@@ -1,5 +1,6 @@
 import {
   HEROES,
+  DIFFICULTIES,
   BASE_ORBS,
   FUSION_RECIPES,
   SKILL_TREE,
@@ -50,6 +51,8 @@ export class GameUI {
       screenHome: document.getElementById('screen-home'),
       homeStardust: document.getElementById('home-stardust-count'),
       heroCards: document.getElementById('hero-cards'),
+      diffPills: document.getElementById('difficulty-pills'),
+      diffDesc: document.getElementById('difficulty-desc'),
       recWave: document.getElementById('rec-best-wave'),
       recHit: document.getElementById('rec-best-hit'),
       recCodex: document.getElementById('rec-codex'),
@@ -324,6 +327,26 @@ export class GameUI {
       });
       this.el.heroCards.appendChild(card);
     }
+
+    // 渲染深渊难度切换条
+    const activeDiffId = d.selectedDifficulty || 'normal';
+    const activeDiff = DIFFICULTIES.find(x => x.id === activeDiffId) || DIFFICULTIES[0];
+    this.el.diffDesc.textContent = activeDiff.desc;
+    this.el.diffPills.innerHTML = '';
+    for (const diff of DIFFICULTIES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `diff-pill${diff.id === activeDiff.id ? ' selected' : ''}`;
+      btn.style.setProperty('--diff-color', diff.color);
+      btn.innerHTML = `<span>${diff.name}</span><small>${diff.badge}</small>`;
+      btn.addEventListener('click', () => {
+        this.sound.unlock();
+        this.sound.playUiClick();
+        this.store.selectDifficulty(diff.id);
+        this.renderHome();
+      });
+      this.el.diffPills.appendChild(btn);
+    }
   }
 
   // ==================== 星穹技能树渲染 ====================
@@ -464,10 +487,13 @@ export class GameUI {
     this.el.xpFill.style.width = `${xpPct}%`;
     this.el.xpBadge.textContent = `LV.${snap.level}`;
 
+    const diffPrefix = snap.difficulty && snap.difficulty.id !== 'normal'
+      ? `${snap.difficulty.name} · `
+      : '';
     this.el.waveLabel.textContent = snap.endlessMode
       ? `♾️ WAVE ${snap.wave}`
       : `WAVE ${snap.wave} / ${WORLD.TOTAL_STAGE_WAVES}`;
-    this.el.timerLabel.textContent = formatTime(snap.time);
+    this.el.timerLabel.textContent = `${diffPrefix}${formatTime(snap.time)}`;
     this.el.runStardust.textContent = formatNum(snap.stardust);
 
     if (snap.combo >= 3) {
@@ -601,12 +627,13 @@ export class GameUI {
   }
 
   showGameOverModal(summary) {
-    this.el.goBadge.textContent = summary.victory ? 'VICTORY' : 'RUN COMPLETE';
+    const diffLabel = summary.difficultyName ? ` · ${summary.difficultyName}` : '';
+    this.el.goBadge.textContent = `${summary.victory ? 'VICTORY' : 'RUN COMPLETE'}${diffLabel}`;
     this.el.goTitle.textContent = summary.victory
-      ? '深渊制霸 · 荣耀凯旋！'
+      ? `深渊制霸（${formatTime(summary.time)}）！`
       : summary.endless
       ? `止步无尽深渊 Wave ${summary.wave}`
-      : `潜渊结束 · Wave ${summary.wave}`;
+      : `潜渊结束 · Wave ${summary.wave}（${formatTime(summary.time)}）`;
     this.el.goDust.textContent = `+${formatNum(summary.stardustEarned)} ✦`;
 
     this.el.goStats.innerHTML = `
